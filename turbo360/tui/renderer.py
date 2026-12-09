@@ -814,7 +814,7 @@ def render_dashboard(
         lines = lines[: max(1, rows - 1)] + [lines[-1]]
     bounded_lines = [truncate_visible(ln, w) for ln in lines[:rows]]
 
-    top_pad_n = max(0, min(1, (rows - len(bounded_lines)) // 2))
+    top_pad_n = max(0, (rows - len(bounded_lines)) // 2)
     top_pad = "\n" * top_pad_n
     body = "\n".join(side_pad + ln + "\x1b[K" for ln in bounded_lines)
     prefix = "\x1b[?2026h\x1b[2J\x1b[H" if clear_screen else "\x1b[?2026h\x1b[H"

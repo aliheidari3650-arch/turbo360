@@ -1,4 +1,4 @@
-"""Interactive raw-mode TUI controller with fluid resize for Turbo360."""
+"""Interactive raw-mode TUI controller with lock-free SIGWINCH resize for Turbo360."""
 
 from __future__ import annotations
 
@@ -84,10 +84,18 @@ def run_tui(
     cancel_speed = threading.Event()
     speed_thread: threading.Thread | None = None
 
+    # Lock-free self-pipe wakeup: SIGWINCH must never acquire threading locks.
+    winch_r, winch_w = os.pipe()
+    os.set_blocking(winch_r, False)
+    os.set_blocking(winch_w, False)
+    resize_flag = [False]
+
     def on_sigwinch(_signum, _frame) -> None:
-        with state_lock:
-            state["dirty"] = True
-            state["resized"] = True
+        resize_flag[0] = True
+        try:
+            os.write(winch_w, b"w")
+        except OSError:
+            pass
 
     old_winch = signal.signal(signal.SIGWINCH, on_sigwinch)
 
@@ -179,45 +187,89 @@ def run_tui(
 
         while not quit_event.is_set():
             cur_size = _get_term_size()
+            got_winch = resize_flag[0]
+            if got_winch or cur_size != last_size:
+                resize_flag[0] = False
+                last_size = cur_size
+                size_changed = True
+            else:
+                size_changed = False
+
+            snap = None
             with state_lock:
-                if cur_size != last_size:
+                if size_changed:
                     state["dirty"] = True
                     state["resized"] = True
-                    last_size = cur_size
-                should_draw = state["dirty"]
-                if should_draw:
-                    frame = render_dashboard(
-                        sys_snap=state["sys_snap"],
-                        speed_res=state["result"],
-                        config=config,
-                        phase=state["phase"],
-                        cols=cur_size[0],
-                        rows=cur_size[1],
-                        view=state["view"],
-                        graph_mode=state["graph_mode"],
-                        proc_sort=state["proc_sort"],
-                        interval_s=interval,
-                        history=state["history"],
-                        deltas=state["deltas"],
-                        show_history=state["show_history"],
-                        toast_msg=state["toast"],
-                        error_msg=state["error"],
-                        clear_screen=state["resized"],
+                if state["dirty"]:
+                    snap = (
+                        state["sys_snap"],
+                        state["result"],
+                        state["phase"],
+                        state["view"],
+                        state["graph_mode"],
+                        state["proc_sort"],
+                        state["history"],
+                        state["deltas"],
+                        state["show_history"],
+                        state["toast"],
+                        state["error"],
+                        state["resized"],
                     )
                     state["dirty"] = False
                     state["resized"] = False
-                else:
-                    frame = ""
 
-            if frame:
+            if snap is not None:
+                (
+                    sys_snap,
+                    res,
+                    phase,
+                    view,
+                    gmode,
+                    psort,
+                    hist,
+                    deltas,
+                    show_hist,
+                    toast,
+                    err,
+                    clr,
+                ) = snap
+                frame = render_dashboard(
+                    sys_snap=sys_snap,
+                    speed_res=res,
+                    config=config,
+                    phase=phase,
+                    cols=cur_size[0],
+                    rows=cur_size[1],
+                    view=view,
+                    graph_mode=gmode,
+                    proc_sort=psort,
+                    interval_s=interval,
+                    history=hist,
+                    deltas=deltas,
+                    show_history=show_hist,
+                    toast_msg=toast,
+                    error_msg=err,
+                    clear_screen=clr,
+                )
                 sys.stdout.write(frame)
                 sys.stdout.flush()
 
             try:
-                ready, _, _ = select.select([fd], [], [], 0.05)
+                ready, _, _ = select.select([fd, winch_r], [], [], 0.05)
             except InterruptedError:
                 continue
             if not ready:
+                continue
+
+            if winch_r in ready:
+                while True:
+                    try:
+                        if not os.read(winch_r, 4096):
+                            break
+                    except (BlockingIOError, InterruptedError, OSError):
+                        break
+
+            if fd not in ready:
                 continue
 
             try:
@@ -296,11 +348,11 @@ def run_tui(
                     state["dirty"] = True
             elif ch == "e":
                 with state_lock:
-                    snap = state["sys_snap"]
+                    snap_sys = state["sys_snap"]
                     res = state["result"]
                 stamp = time.strftime("%Y%m%d-%H%M%S")
                 out = export_combined_report(
-                    snap,
+                    snap_sys,
                     res,
                     os.path.join(os.path.expanduser("~"), f"turbo360-{stamp}.json"),
                     show_ip=config.show_ip,
@@ -329,6 +381,11 @@ def run_tui(
         telemetry_thread.join(timeout=0.8)
         termios.tcsetattr(fd, termios.TCSADRAIN, old_tty)
         signal.signal(signal.SIGWINCH, old_winch)
+        for pfd in (winch_r, winch_w):
+            try:
+                os.close(pfd)
+            except OSError:
+                pass
         sys.stdout.write("\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()
 

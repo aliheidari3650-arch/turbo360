@@ -15,7 +15,7 @@ from typing import Callable
 from ..metrics import compute_bufferbloat_grade, compute_latency_stats, compute_sustained_mbps
 from ..models import LatencyStats, ServerMeta, SpeedSample, TestConfig, TestResult
 
-USER_AGENT = "turbo360/1.0.0"
+USER_AGENT = "turbo360/1.0.1"
 CHUNK_SIZE = 65_536
 UPLOAD_SLICE_SIZE = 65_536
 PREALLOCATED_UPLOAD_SLICE = os.urandom(UPLOAD_SLICE_SIZE)
