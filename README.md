@@ -1,5 +1,7 @@
 # Turbo360 (`turbo360`)
 
+**English** | [فارسی](README.fa.md)
+
 **Frameless 24-bit TrueColor Linux monitor combining Glances-style real-time system telemetry and multi-stream network speedtesting in pure Python 3 — with zero external dependencies.**
 
 ![Turbo360 Main Combined Dashboard](docs/screenshots/dashboard-all.png)
